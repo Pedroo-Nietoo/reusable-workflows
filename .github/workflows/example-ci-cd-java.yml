@@ -1,0 +1,61 @@
+name: Example CI/CD - Java Spring
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      enable_sonar_scan:
+        description: "Run SonarCloud Quality Gate"
+        required: false
+        type: boolean
+        default: true
+      enable_deploy_option:
+        description: "Deploy to VPS"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  sonar_scan:
+    if: github.event_name != 'workflow_dispatch' || inputs.enable_sonar_scan == true
+    uses: pedroo-nietoo/reusable-workflows/.github/workflows/reusable-quality-sonarcloud.yml@main
+    with:
+      language: "java"
+      java_version: "17"
+      working_directory: "."
+      sonar_organization: "pedroo-nietoo"
+    secrets: inherit
+
+  build:
+    needs: sonar_scan
+    if: always() && (needs.sonar_scan.result == 'success' || needs.sonar_scan.result == 'skipped')
+    uses: pedroo-nietoo/reusable-workflows/.github/workflows/reusable-ci-build-artifact.yml@main
+    with:
+      language: "java"
+      java_version: "17"
+      working_directory: "."
+      artifact_name: "spring-api-jar"
+
+  deploy:
+    needs: build
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.enable_deploy_option == true)
+    uses: pedroo-nietoo/reusable-workflows/.github/workflows/reusable-cd-vps-pm2.yml@main
+    with:
+      language: "java"
+      artifact_name: "spring-api-jar"
+      source_path: "artifact/*.jar"
+      scp_strip_components: 1
+      app_dir: "/var/www/spring-api"
+      app_name: "spring-api"
+      environment: "production"
+      java_opts: "-Xms256m -Xmx512m"
+      spring_profiles_active: "prod"
+    secrets: inherit

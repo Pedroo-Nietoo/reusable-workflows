@@ -1,0 +1,133 @@
+name: Reusable Quality - SonarCloud
+
+on:
+  workflow_call:
+    inputs:
+      language:
+        description: "Project language ('nodejs' or 'java')"
+        required: true
+        type: string
+      working_directory:
+        description: "Working directory for monorepos/microservices"
+        required: false
+        type: string
+        default: "."
+      node_version:
+        description: "Node.js version"
+        required: false
+        type: string
+        default: "22"
+      java_version:
+        description: "Java version (Temurin)"
+        required: false
+        type: string
+        default: "17"
+      sonar_organization:
+        description: "SonarCloud organization key"
+        required: false
+        type: string
+        default: "pedroo-nietoo"
+      sonar_project_key:
+        description: "SonarCloud project key (defaults to owner_repo)"
+        required: false
+        type: string
+        default: ""
+      sonar_args:
+        description: "Additional -Dsonar.* arguments"
+        required: false
+        type: string
+        default: ""
+      maven_args:
+        description: "Additional Maven arguments (e.g. '-pl service-a -am')"
+        required: false
+        type: string
+        default: ""
+    secrets:
+      SONAR_TOKEN:
+        description: "SonarCloud authentication token"
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  sonar_scan:
+    name: SonarCloud Scan
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ inputs.working_directory }}
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        if: inputs.language == 'nodejs'
+        uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af # v4.1.0
+        with:
+          node-version: ${{ inputs.node_version }}
+          cache: "npm"
+          cache-dependency-path: ${{ inputs.working_directory }}/package-lock.json
+
+      - name: Install Dependencies & Run Coverage (Node)
+        if: inputs.language == 'nodejs'
+        run: |
+          npm ci
+          npm run test:cov --if-present
+
+      - name: Execute SonarCloud Scan (Node)
+        if: inputs.language == 'nodejs'
+        uses: sonarsource/sonarqube-scan-action@3156b2e982909427012b2fb2eb321c970b216b29 # v4.2.1
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        with:
+          projectBaseDir: ${{ inputs.working_directory }}
+          args: >
+            -Dsonar.projectKey=${{ inputs.sonar_project_key != '' && inputs.sonar_project_key || format('{0}_{1}', github.repository_owner, github.event.repository.name) }}
+            -Dsonar.organization=${{ inputs.sonar_organization }}
+            ${{ inputs.sonar_args }}
+
+      - name: Check SonarCloud Quality Gate (Node)
+        if: inputs.language == 'nodejs'
+        uses: sonarsource/sonarqube-quality-gate-action@c14e1320e5e4b4579b8e607b2e07512676f36b15 # v1.1.0
+        timeout-minutes: 5
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+
+      - name: Setup Java
+        if: inputs.language == 'java'
+        uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+        with:
+          java-version: ${{ inputs.java_version }}
+          distribution: "temurin"
+          cache: "maven"
+
+      - name: Execute SonarCloud Scan (Java / Maven)
+        if: inputs.language == 'java'
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          PROJECT_KEY: ${{ inputs.sonar_project_key != '' && inputs.sonar_project_key || format('{0}_{1}', github.repository_owner, github.event.repository.name) }}
+          SONAR_ORG: ${{ inputs.sonar_organization }}
+          MAVEN_ARGS: ${{ inputs.maven_args }}
+          SONAR_ARGS: ${{ inputs.sonar_args }}
+        run: |
+          mvn clean verify sonar:sonar \
+            ${MAVEN_ARGS} \
+            -Dsonar.projectKey="${PROJECT_KEY}" \
+            -Dsonar.organization="${SONAR_ORG}" \
+            -Dsonar.host.url=https://sonarcloud.io \
+            ${SONAR_ARGS}
+
+      - name: SonarCloud Summary (Success)
+        if: success()
+        run: |
+          echo "### SonarCloud Scan Approved" >> "$GITHUB_STEP_SUMMARY"
+          echo "The code passed the Quality Gate." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: SonarCloud Summary (Failure)
+        if: failure()
+        run: |
+          echo "### SonarCloud Scan Rejected" >> "$GITHUB_STEP_SUMMARY"
+          echo "The Quality Gate failed. Review the report." >> "$GITHUB_STEP_SUMMARY"

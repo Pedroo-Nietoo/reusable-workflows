@@ -1,0 +1,118 @@
+name: Reusable CI - Build & Publish Artifact
+
+on:
+  workflow_call:
+    inputs:
+      language:
+        description: "Project language ('nodejs' or 'java')"
+        required: true
+        type: string
+      working_directory:
+        description: "Working directory for monorepos/microservices"
+        required: false
+        type: string
+        default: "."
+      node_version:
+        description: "Node.js version"
+        required: false
+        type: string
+        default: "22"
+      java_version:
+        description: "Java version (Temurin)"
+        required: false
+        type: string
+        default: "17"
+      artifact_name:
+        description: "Name of the uploaded artifact"
+        required: true
+        type: string
+      artifact_path:
+        description: "Custom artifact path (defaults to deployment-package.tar.gz for Node or target/*.jar for Java)"
+        required: false
+        type: string
+        default: ""
+      maven_args:
+        description: "Additional Maven arguments (e.g. '-pl service-a -am')"
+        required: false
+        type: string
+        default: ""
+      skip_tests:
+        description: "Skip tests during Maven package"
+        required: false
+        type: boolean
+        default: true
+      retention_days:
+        description: "Artifact retention in days"
+        required: false
+        type: number
+        default: 1
+    outputs:
+      artifact_name:
+        description: "Name of the published artifact"
+        value: ${{ inputs.artifact_name }}
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    name: Build & Publish Artifact
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ inputs.working_directory }}
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Setup Node.js
+        if: inputs.language == 'nodejs'
+        uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af # v4.1.0
+        with:
+          node-version: ${{ inputs.node_version }}
+          cache: "npm"
+          cache-dependency-path: ${{ inputs.working_directory }}/package-lock.json
+
+      - name: Install Dependencies & Build (Node)
+        if: inputs.language == 'nodejs'
+        run: |
+          npm ci
+          npm run build
+          npm prune --omit=dev
+          tar -czf deployment-package.tar.gz dist/ node_modules/ package.json package-lock.json
+
+      - name: Upload Deployment Artifact (Node)
+        if: inputs.language == 'nodejs'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ${{ inputs.artifact_name }}
+          path: ${{ inputs.artifact_path != '' && inputs.artifact_path || format('{0}/deployment-package.tar.gz', inputs.working_directory) }}
+          retention-days: ${{ inputs.retention_days }}
+
+      - name: Setup Java
+        if: inputs.language == 'java'
+        uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+        with:
+          java-version: ${{ inputs.java_version }}
+          distribution: "temurin"
+          cache: "maven"
+
+      - name: Build Application Package (Java / Maven)
+        if: inputs.language == 'java'
+        env:
+          MAVEN_ARGS: ${{ inputs.maven_args }}
+          SKIP_TESTS: ${{ inputs.skip_tests }}
+        run: |
+          TEST_FLAG=""
+          if [ "${SKIP_TESTS}" = "true" ]; then
+            TEST_FLAG="-DskipTests"
+          fi
+          mvn clean package ${TEST_FLAG} ${MAVEN_ARGS}
+
+      - name: Upload Deployment Artifact (Java)
+        if: inputs.language == 'java'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ${{ inputs.artifact_name }}
+          path: ${{ inputs.artifact_path != '' && inputs.artifact_path || format('{0}/target/*.jar', inputs.working_directory) }}
+          retention-days: ${{ inputs.retention_days }}

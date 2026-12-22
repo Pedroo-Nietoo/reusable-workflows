@@ -1,0 +1,146 @@
+name: Reusable CD - VPS PM2 Deploy
+
+on:
+  workflow_call:
+    inputs:
+      language:
+        description: "Runtime environment ('nodejs' or 'java')"
+        required: true
+        type: string
+      artifact_name:
+        description: "Artifact name to download"
+        required: true
+        type: string
+      source_path:
+        description: "Local artifact path to transfer via SCP"
+        required: true
+        type: string
+      scp_strip_components:
+        description: "Number of leading path components to strip in SCP"
+        required: false
+        type: number
+        default: 0
+      app_dir:
+        description: "Target directory on the VPS"
+        required: true
+        type: string
+      app_name:
+        description: "PM2 process name"
+        required: true
+        type: string
+      environment:
+        description: "GitHub Deployment Environment name"
+        required: false
+        type: string
+        default: "production"
+      node_version:
+        description: "NVM Node.js version on the VPS"
+        required: false
+        type: string
+        default: "22.0.0"
+      entrypoint:
+        description: "Node.js entrypoint relative to app_dir"
+        required: false
+        type: string
+        default: "dist/main.js"
+      java_opts:
+        description: "JVM options (e.g. '-Xms256m -Xmx512m')"
+        required: false
+        type: string
+        default: ""
+      spring_profiles_active:
+        description: "Spring Boot active profile (e.g. 'prod')"
+        required: false
+        type: string
+        default: ""
+    secrets:
+      VPS_HOST:
+        required: true
+      VPS_USER:
+        required: true
+      VPS_SSH_KEY:
+        required: true
+      VPS_PORT:
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    name: Deploy to VPS (${{ inputs.environment }})
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    steps:
+      - name: Download Deployment Artifact
+        uses: actions/download-artifact@fa0a91b85d4f404e44f7999ed597607ba4db5867 # v4.1.8
+        with:
+          name: ${{ inputs.artifact_name }}
+          path: ${{ inputs.language == 'java' && 'artifact/' || '' }}
+
+      - name: Transfer Artifact via SCP
+        uses: appleboy/scp-action@ab974d1b18464c6ca54ef9b9716b635e18d78cb7 # v0.1.7
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          port: ${{ secrets.VPS_PORT || 22 }}
+          source: ${{ inputs.source_path }}
+          target: "/tmp"
+          strip_components: ${{ inputs.scp_strip_components }}
+
+      - name: Execute Remote Deployment via SSH
+        uses: appleboy/ssh-action@022984f51f104e233a6220599502612b171b2e64 # v1.0.3
+        env:
+          INPUT_LANGUAGE: ${{ inputs.language }}
+          INPUT_APP_DIR: ${{ inputs.app_dir }}
+          INPUT_APP_NAME: ${{ inputs.app_name }}
+          INPUT_SOURCE_PATH: ${{ inputs.source_path }}
+          INPUT_NODE_VERSION: ${{ inputs.node_version }}
+          INPUT_ENTRYPOINT: ${{ inputs.entrypoint }}
+          INPUT_JAVA_OPTS: ${{ inputs.java_opts }}
+          INPUT_SPRING_PROFILES: ${{ inputs.spring_profiles_active }}
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          port: ${{ secrets.VPS_PORT || 22 }}
+          envs: INPUT_LANGUAGE,INPUT_APP_DIR,INPUT_APP_NAME,INPUT_SOURCE_PATH,INPUT_NODE_VERSION,INPUT_ENTRYPOINT,INPUT_JAVA_OPTS,INPUT_SPRING_PROFILES
+          script: |
+            set -euo pipefail
+
+            APP_DIR="${INPUT_APP_DIR}"
+            APP_NAME="${INPUT_APP_NAME}"
+            BACKUP_DIR="/var/www/backups/${APP_NAME}_$(date +%Y%m%d_%H%M%S)"
+
+            echo "Preparing directories..."
+            mkdir -p "${APP_DIR}"
+            mkdir -p "/var/www/backups"
+
+            if [ "${INPUT_LANGUAGE}" = "nodejs" ]; then
+              if [ -d "${APP_DIR}/dist" ]; then
+                cp -r "${APP_DIR}" "${BACKUP_DIR}"
+              fi
+              tar -xzf "/tmp/${INPUT_SOURCE_PATH}" -C /tmp/
+              rsync -av --delete /tmp/dist/ "${APP_DIR}/dist/"
+              rsync -av --delete /tmp/node_modules/ "${APP_DIR}/node_modules/"
+              cp /tmp/package.json "${APP_DIR}/"
+              rm -rf "/tmp/${INPUT_SOURCE_PATH}" /tmp/dist /tmp/node_modules /tmp/package.json /tmp/package-lock.json
+              export PATH="$HOME/.nvm/versions/node/v${INPUT_NODE_VERSION}/bin:$PATH"
+              pm2 restart "${APP_NAME}" || pm2 start "${APP_DIR}/${INPUT_ENTRYPOINT}" --name "${APP_NAME}"
+
+            elif [ "${INPUT_LANGUAGE}" = "java" ]; then
+              JAR_FILE=$(ls /tmp/*.jar | head -n 1)
+              if [ -f "${APP_DIR}/app.jar" ]; then
+                mv "${APP_DIR}/app.jar" "${BACKUP_DIR}.jar"
+              fi
+              mv "${JAR_FILE}" "${APP_DIR}/app.jar"
+              PROFILE_ARG=""
+              if [ -n "${INPUT_SPRING_PROFILES}" ]; then
+                PROFILE_ARG="--spring.profiles.active=${INPUT_SPRING_PROFILES}"
+              fi
+              pm2 restart "${APP_NAME}" || pm2 start "java ${INPUT_JAVA_OPTS} -jar ${APP_DIR}/app.jar ${PROFILE_ARG}" --name "${APP_NAME}"
+              rm -f /tmp/*.jar
+            fi
+
+            echo "Deployment completed successfully."
