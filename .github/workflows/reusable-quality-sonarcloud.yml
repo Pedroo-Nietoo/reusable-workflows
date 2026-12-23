@@ -147,9 +147,9 @@ jobs:
             MVN_BIN="./mvnw"
           fi
 
-          MVN_GOALS="clean verify sonar:sonar"
+          MVN_GOALS="clean verify org.sonarsource.scanner.maven:sonar-maven-plugin:sonar"
           if [ -n "${JACOCO_ARTIFACT}" ]; then
-            MVN_GOALS="test-compile sonar:sonar"
+            MVN_GOALS="test-compile org.sonarsource.scanner.maven:sonar-maven-plugin:sonar"
           fi
 
           read -r -a MAVEN_ARGS_ARR <<< "${MAVEN_ARGS}"
