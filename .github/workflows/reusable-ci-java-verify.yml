@@ -1,0 +1,150 @@
+name: Reusable CI - Java Verify & Security
+
+on:
+  workflow_call:
+    inputs:
+      java_version:
+        description: "Java version (Temurin)"
+        required: false
+        type: string
+        default: "21"
+      working_directory:
+        description: "Working directory for monorepos/microservices"
+        required: false
+        type: string
+        default: "."
+      maven_command:
+        description: "Maven command to execute"
+        required: false
+        type: string
+        default: "verify -B"
+      upload_jacoco:
+        description: "Upload JaCoCo XML report as artifact"
+        required: false
+        type: boolean
+        default: true
+      jacoco_artifact_name:
+        description: "Artifact name for JaCoCo report"
+        required: false
+        type: string
+        default: "jacoco-report"
+      run_trivy_fs:
+        description: "Run Trivy filesystem vulnerability scan"
+        required: false
+        type: boolean
+        default: true
+      generate_sbom:
+        description: "Generate and upload CycloneDX SBOM"
+        required: false
+        type: boolean
+        default: true
+      validate_docker_build:
+        description: "Validate Docker image build"
+        required: false
+        type: boolean
+        default: true
+      run_trivy_image:
+        description: "Run Trivy vulnerability scan on built Docker image"
+        required: false
+        type: boolean
+        default: true
+      trivy_severity:
+        description: "Trivy severity filter"
+        required: false
+        type: string
+        default: "CRITICAL,HIGH"
+      dockerfile_path:
+        description: "Path to Dockerfile relative to working_directory"
+        required: false
+        type: string
+        default: "Dockerfile"
+      image_name:
+        description: "Docker image name for validation build"
+        required: false
+        type: string
+        default: "app-verify"
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Java Verify & Security
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ inputs.working_directory }}
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Setup Java
+        uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+        with:
+          java-version: ${{ inputs.java_version }}
+          distribution: "temurin"
+          cache: "maven"
+
+      - name: Run Maven Verify
+        env:
+          MAVEN_CMD: ${{ inputs.maven_command }}
+        run: |
+          if [ -f "./mvnw" ]; then
+            chmod +x ./mvnw
+            ./mvnw ${MAVEN_CMD}
+          else
+            mvn ${MAVEN_CMD}
+          fi
+
+      - name: Upload JaCoCo Report
+        if: inputs.upload_jacoco
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ${{ inputs.jacoco_artifact_name }}
+          path: ${{ inputs.working_directory }}/target/site/jacoco/jacoco.xml
+          retention-days: 1
+
+      - name: Trivy Filesystem Scan
+        if: inputs.run_trivy_fs
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: "fs"
+          scan-ref: ${{ inputs.working_directory }}
+          ignore-unfixed: true
+          severity: ${{ inputs.trivy_severity }}
+          exit-code: "1"
+
+      - name: Generate CycloneDX SBOM
+        if: inputs.generate_sbom
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: "fs"
+          scan-ref: ${{ inputs.working_directory }}
+          format: "cyclonedx"
+          output: "${{ inputs.working_directory }}/sbom.cdx.json"
+
+      - name: Upload CycloneDX SBOM
+        if: inputs.generate_sbom
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: sbom-cyclonedx
+          path: ${{ inputs.working_directory }}/sbom.cdx.json
+          retention-days: 7
+
+      - name: Validate Docker Build
+        if: inputs.validate_docker_build
+        env:
+          IMAGE_NAME: ${{ inputs.image_name }}
+          DOCKERFILE_PATH: ${{ inputs.dockerfile_path }}
+        run: |
+          docker build -f "${DOCKERFILE_PATH}" -t "${IMAGE_NAME}:verify" .
+
+      - name: Trivy Docker Image Scan
+        if: inputs.validate_docker_build && inputs.run_trivy_image
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: "image"
+          image-ref: "${{ inputs.image_name }}:verify"
+          ignore-unfixed: true
+          severity: ${{ inputs.trivy_severity }}
+          exit-code: "1"

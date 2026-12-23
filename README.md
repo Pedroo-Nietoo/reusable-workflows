@@ -1,92 +1,99 @@
 # Reusable Workflows
 
-Centralized, enterprise-grade GitHub Actions reusable workflows for personal projects (Java Spring microservices/monoliths, monorepos, and Node.js applications).
+Centralized, enterprise-grade GitHub Actions reusable workflows for personal projects (Java/Spring Boot microservices/monoliths with Docker & GHCR, monorepos, and Node.js applications).
 
 ## Workflows
 
 | Workflow | Purpose | File |
 | :--- | :--- | :--- |
-| **Quality - SonarCloud** | Runs SonarCloud static analysis & Quality Gate (Java/Maven & Node.js) | [`reusable-quality-sonarcloud.yml`](.github/workflows/reusable-quality-sonarcloud.yml) |
-| **CI - Build & Publish Artifact** | Builds application and uploads deployment artifact | [`reusable-ci-build-artifact.yml`](.github/workflows/reusable-ci-build-artifact.yml) |
+| **CI - Java Verify & Security** | Runs `./mvnw verify`, JaCoCo upload, Trivy FS/Image scans, CycloneDX SBOM, and Docker build validation | [`reusable-ci-java-verify.yml`](.github/workflows/reusable-ci-java-verify.yml) |
+| **Quality - SonarCloud / SonarQube** | Runs SonarCloud/SonarQube static analysis & Quality Gate (supports reusing JaCoCo artifact) | [`reusable-quality-sonarcloud.yml`](.github/workflows/reusable-quality-sonarcloud.yml) |
+| **CI - Build & Publish Artifact** | Builds application (`./mvnw` or `npm`) and uploads deployment artifact | [`reusable-ci-build-artifact.yml`](.github/workflows/reusable-ci-build-artifact.yml) |
+| **CD - Docker GHCR** | Builds and pushes multi-tag Docker image to GHCR with SLSA provenance & SBOM | [`reusable-cd-docker-ghcr.yml`](.github/workflows/reusable-cd-docker-ghcr.yml) |
 | **CD - VPS PM2 Deploy** | Downloads artifact and deploys to a VPS via SCP/SSH + PM2 | [`reusable-cd-vps-pm2.yml`](.github/workflows/reusable-cd-vps-pm2.yml) |
 
 ### Example Caller Pipelines
-- [`example-ci-cd-java.yml`](.github/workflows/example-ci-cd-java.yml) — Java Spring (Maven) CI/CD pipeline
-- [`example-ci-cd-nodejs.yml`](.github/workflows/example-ci-cd-nodejs.yml) — Node.js CI/CD pipeline
+- [`example-ci-cd-java.yml`](.github/workflows/example-ci-cd-java.yml) — Java Spring (Maven) + VPS PM2 pipeline
+- [`example-ci-cd-nodejs.yml`](.github/workflows/example-ci-cd-nodejs.yml) — Node.js + VPS PM2 pipeline
 
 ---
 
 ## How to Use in New or Existing Projects
 
-### 1. Configure GitHub Secrets in the Target Repository
-In your project's **Settings → Secrets and variables → Actions**, add the secrets required by the workflows you call:
-- **For SonarCloud (`reusable-quality-sonarcloud.yml`):**
-  - `SONAR_TOKEN`: Your SonarCloud token for that organization/account.
-- **For VPS Deploy (`reusable-cd-vps-pm2.yml`):**
-  - `VPS_HOST`, `VPS_USER`, `VPS_SSH_KEY`, and optionally `VPS_PORT` (defaults to `22`).
+### Scenario 1: Java 21 / Spring Boot + Docker + GHCR (`verify` → `sonar` → `publish-ghcr`)
 
-### 2. Create `.github/workflows/ci-cd.yml` in Your Project
-Reference any workflow using `pedroo-nietoo/reusable-workflows/.github/workflows/<workflow>.yml@main` (or pin to a release tag/commit SHA).
+In your project's `.github/workflows/ci-cd.yml`:
 
-#### Scenario A: Java Spring Monolith (Single Repo, Custom SonarCloud Org)
 ```yaml
-name: CI/CD - Spring Monolith
+name: CI/CD - Spring Boot + GHCR
 
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   pull_request:
     branches: [main]
 
 permissions:
   contents: read
+  packages: write
+  id-token: write
+  attestations: write
 
 jobs:
+  verify:
+    uses: Pedroo-Nietoo/reusable-workflows/.github/workflows/reusable-ci-java-verify.yml@main
+    with:
+      java_version: "21"
+      maven_command: "verify -B"
+      jacoco_artifact_name: "jacoco-report"
+      image_name: "my-spring-service"
+
   sonar:
-    uses: pedroo-nietoo/reusable-workflows/.github/workflows/reusable-quality-sonarcloud.yml@main
+    needs: verify
+    uses: Pedroo-Nietoo/reusable-workflows/.github/workflows/reusable-quality-sonarcloud.yml@main
     with:
       language: "java"
       java_version: "21"
-      sonar_organization: "my-other-org"
-      sonar_project_key: "my-other-org_monolith-api"
+      sonar_organization: "pedroo-nietoo"
+      sonar_host_url: "https://sonarcloud.io"
+      jacoco_artifact_name: "jacoco-report"
+      quality_gate_wait: true
     secrets:
       SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
 
-  build:
-    needs: sonar
-    uses: pedroo-nietoo/reusable-workflows/.github/workflows/reusable-ci-build-artifact.yml@main
+  publish_ghcr:
+    needs: [verify, sonar]
+    if: github.event_name == 'push'
+    uses: Pedroo-Nietoo/reusable-workflows/.github/workflows/reusable-cd-docker-ghcr.yml@main
+    with:
+      provenance: true
+      sbom: true
+      publish_latest_on_main: true
+```
+
+### Scenario 2: Java Spring Microservice in a Monorepo
+
+```yaml
+jobs:
+  verify_orders:
+    uses: Pedroo-Nietoo/reusable-workflows/.github/workflows/reusable-ci-java-verify.yml@main
+    with:
+      java_version: "21"
+      working_directory: "services/orders-api"
+      jacoco_artifact_name: "jacoco-orders"
+      image_name: "orders-api"
+
+  sonar_orders:
+    needs: verify_orders
+    uses: Pedroo-Nietoo/reusable-workflows/.github/workflows/reusable-quality-sonarcloud.yml@main
     with:
       language: "java"
       java_version: "21"
-      artifact_name: "monolith-jar"
-
-  deploy:
-    needs: build
-    if: github.event_name == 'push'
-    uses: pedroo-nietoo/reusable-workflows/.github/workflows/reusable-cd-vps-pm2.yml@main
-    with:
-      language: "java"
-      artifact_name: "monolith-jar"
-      source_path: "artifact/*.jar"
-      scp_strip_components: 1
-      app_dir: "/var/www/monolith-api"
-      app_name: "monolith-api"
-      java_opts: "-Xms512m -Xmx1024m"
-      spring_profiles_active: "prod"
-    secrets: inherit
-```
-
-#### Scenario B: Java Spring Microservice in a Monorepo
-```yaml
-jobs:
-  sonar_orders:
-    uses: pedroo-nietoo/reusable-workflows/.github/workflows/reusable-quality-sonarcloud.yml@main
-    with:
-      language: "java"
-      java_version: "17"
       working_directory: "services/orders-api"
-      sonar_organization: "pedroo-nietoo"
-      sonar_project_key: "pedroo-nietoo_orders-api"
+      sonar_organization: "my-other-org"
+      sonar_project_key: "my-other-org_orders-api"
+      jacoco_artifact_name: "jacoco-orders"
     secrets:
       SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
 ```

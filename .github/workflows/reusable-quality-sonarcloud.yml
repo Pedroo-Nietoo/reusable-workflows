@@ -27,11 +27,26 @@ on:
         required: false
         type: string
         default: "pedroo-nietoo"
+      sonar_host_url:
+        description: "SonarQube/SonarCloud host URL"
+        required: false
+        type: string
+        default: "https://sonarcloud.io"
       sonar_project_key:
         description: "SonarCloud project key (defaults to owner_repo)"
         required: false
         type: string
         default: ""
+      jacoco_artifact_name:
+        description: "Optional JaCoCo artifact name from a prior verify job (skips re-running verify)"
+        required: false
+        type: string
+        default: ""
+      quality_gate_wait:
+        description: "Wait for Sonar Quality Gate status"
+        required: false
+        type: boolean
+        default: true
       sonar_args:
         description: "Additional -Dsonar.* arguments"
         required: false
@@ -104,20 +119,42 @@ jobs:
           distribution: "temurin"
           cache: "maven"
 
+      - name: Download JaCoCo Report (if provided)
+        if: inputs.language == 'java' && inputs.jacoco_artifact_name != ''
+        uses: actions/download-artifact@fa0a91b85d4f404e44f7999ed597607ba4db5867 # v4.1.8
+        with:
+          name: ${{ inputs.jacoco_artifact_name }}
+          path: ${{ inputs.working_directory }}/target/site/jacoco
+
       - name: Execute SonarCloud Scan (Java / Maven)
         if: inputs.language == 'java'
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
           PROJECT_KEY: ${{ inputs.sonar_project_key != '' && inputs.sonar_project_key || format('{0}_{1}', github.repository_owner, github.event.repository.name) }}
           SONAR_ORG: ${{ inputs.sonar_organization }}
+          SONAR_HOST_URL: ${{ inputs.sonar_host_url }}
+          QUALITY_GATE_WAIT: ${{ inputs.quality_gate_wait }}
+          JACOCO_ARTIFACT: ${{ inputs.jacoco_artifact_name }}
           MAVEN_ARGS: ${{ inputs.maven_args }}
           SONAR_ARGS: ${{ inputs.sonar_args }}
         run: |
-          mvn clean verify sonar:sonar \
+          MVN_BIN="mvn"
+          if [ -f "./mvnw" ]; then
+            chmod +x ./mvnw
+            MVN_BIN="./mvnw"
+          fi
+
+          MVN_GOALS="clean verify sonar:sonar"
+          if [ -n "${JACOCO_ARTIFACT}" ]; then
+            MVN_GOALS="sonar:sonar"
+          fi
+
+          ${MVN_BIN} ${MVN_GOALS} \
             ${MAVEN_ARGS} \
             -Dsonar.projectKey="${PROJECT_KEY}" \
             -Dsonar.organization="${SONAR_ORG}" \
-            -Dsonar.host.url=https://sonarcloud.io \
+            -Dsonar.host.url="${SONAR_HOST_URL}" \
+            -Dsonar.qualitygate.wait="${QUALITY_GATE_WAIT}" \
             ${SONAR_ARGS}
 
       - name: SonarCloud Summary (Success)

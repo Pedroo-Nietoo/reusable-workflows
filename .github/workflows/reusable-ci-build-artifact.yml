@@ -107,7 +107,12 @@ jobs:
           if [ "${SKIP_TESTS}" = "true" ]; then
             TEST_FLAG="-DskipTests"
           fi
-          mvn clean package ${TEST_FLAG} ${MAVEN_ARGS}
+          MVN_BIN="mvn"
+          if [ -f "./mvnw" ]; then
+            chmod +x ./mvnw
+            MVN_BIN="./mvnw"
+          fi
+          ${MVN_BIN} clean package ${TEST_FLAG} ${MAVEN_ARGS}
 
       - name: Upload Deployment Artifact (Java)
         if: inputs.language == 'java'
