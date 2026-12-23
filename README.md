@@ -13,8 +13,8 @@ Centralized, enterprise-grade GitHub Actions reusable workflows for personal pro
 | **CD - VPS PM2 Deploy** | Downloads artifact and deploys to a VPS via SCP/SSH + PM2 | [`reusable-cd-vps-pm2.yml`](.github/workflows/reusable-cd-vps-pm2.yml) |
 
 ### Example Caller Pipelines
-- [`example-ci-cd-java.yml`](.github/workflows/example-ci-cd-java.yml) — Java Spring (Maven) + VPS PM2 pipeline
-- [`example-ci-cd-nodejs.yml`](.github/workflows/example-ci-cd-nodejs.yml) — Node.js + VPS PM2 pipeline
+- [`examples/ci-cd-java.yml`](examples/ci-cd-java.yml) — Java Spring (Maven) + VPS PM2 pipeline
+- [`examples/ci-cd-nodejs.yml`](examples/ci-cd-nodejs.yml) — Node.js + VPS PM2 pipeline
 
 ---
 
