@@ -136,7 +136,6 @@ jobs:
           SONAR_HOST_URL: ${{ inputs.sonar_host_url }}
           PROJECT_KEY: ${{ inputs.sonar_project_key != '' && inputs.sonar_project_key || format('{0}_{1}', github.repository_owner, github.event.repository.name) }}
           SONAR_ORG: ${{ inputs.sonar_organization }}
-          SONAR_HOST_URL: ${{ inputs.sonar_host_url }}
           QUALITY_GATE_WAIT: ${{ inputs.quality_gate_wait }}
           JACOCO_ARTIFACT: ${{ inputs.jacoco_artifact_name }}
           MAVEN_ARGS: ${{ inputs.maven_args }}
