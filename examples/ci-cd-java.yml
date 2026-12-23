@@ -1,9 +1,11 @@
-name: Example CI/CD - Java Spring
+name: Example CI/CD - Java 21 Spring Boot + Docker + GHCR
 
 on:
   push:
     branches:
       - main
+    tags:
+      - "v*"
   pull_request:
     branches:
       - main
@@ -14,48 +16,52 @@ on:
         required: false
         type: boolean
         default: true
-      enable_deploy_option:
-        description: "Deploy to VPS"
+      enable_publish_ghcr:
+        description: "Publish Docker image to GHCR"
         required: false
         type: boolean
         default: false
 
 permissions:
   contents: read
+  packages: write
+  id-token: write
+  attestations: write
 
 jobs:
-  sonar_scan:
+  verify:
+    uses: Pedroo-Nietoo/reusable-workflows/.github/workflows/reusable-ci-java-verify.yml@main
+    with:
+      java_version: "21"
+      working_directory: "."
+      maven_command: "verify -B"
+      jacoco_artifact_name: "jacoco-report"
+      image_name: "spring-api"
+
+  sonar:
+    needs: verify
     if: github.event_name != 'workflow_dispatch' || inputs.enable_sonar_scan == true
-    uses: pedroo-nietoo/reusable-workflows/.github/workflows/reusable-quality-sonarcloud.yml@main
+    uses: Pedroo-Nietoo/reusable-workflows/.github/workflows/reusable-quality-sonarcloud.yml@main
     with:
       language: "java"
-      java_version: "17"
+      java_version: "21"
       working_directory: "."
       sonar_organization: "pedroo-nietoo"
-    secrets: inherit
+      sonar_host_url: "https://sonarcloud.io"
+      jacoco_artifact_name: "jacoco-report"
+      quality_gate_wait: true
+    secrets:
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
 
-  build:
-    needs: sonar_scan
-    if: always() && (needs.sonar_scan.result == 'success' || needs.sonar_scan.result == 'skipped')
-    uses: pedroo-nietoo/reusable-workflows/.github/workflows/reusable-ci-build-artifact.yml@main
+  publish_ghcr:
+    needs: [verify, sonar]
+    if: |
+      always() &&
+      needs.verify.result == 'success' &&
+      (needs.sonar.result == 'success' || needs.sonar.result == 'skipped') &&
+      (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.enable_publish_ghcr == true))
+    uses: Pedroo-Nietoo/reusable-workflows/.github/workflows/reusable-cd-docker-ghcr.yml@main
     with:
-      language: "java"
-      java_version: "17"
-      working_directory: "."
-      artifact_name: "spring-api-jar"
-
-  deploy:
-    needs: build
-    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.enable_deploy_option == true)
-    uses: pedroo-nietoo/reusable-workflows/.github/workflows/reusable-cd-vps-pm2.yml@main
-    with:
-      language: "java"
-      artifact_name: "spring-api-jar"
-      source_path: "artifact/*.jar"
-      scp_strip_components: 1
-      app_dir: "/var/www/spring-api"
-      app_name: "spring-api"
-      environment: "production"
-      java_opts: "-Xms256m -Xmx512m"
-      spring_profiles_active: "prod"
-    secrets: inherit
+      provenance: true
+      sbom: true
+      publish_latest_on_main: true
