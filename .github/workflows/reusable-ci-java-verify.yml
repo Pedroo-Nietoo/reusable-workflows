@@ -38,6 +38,11 @@ on:
         required: false
         type: boolean
         default: true
+      sbom_artifact_name:
+        description: "Artifact name for CycloneDX SBOM"
+        required: false
+        type: string
+        default: "sbom-cyclonedx"
       validate_docker_build:
         description: "Validate Docker image build"
         required: false
@@ -90,11 +95,12 @@ jobs:
         env:
           MAVEN_CMD: ${{ inputs.maven_command }}
         run: |
+          read -r -a MAVEN_CMD_ARR <<< "${MAVEN_CMD}"
           if [ -f "./mvnw" ]; then
             chmod +x ./mvnw
-            ./mvnw ${MAVEN_CMD}
+            ./mvnw "${MAVEN_CMD_ARR[@]}"
           else
-            mvn ${MAVEN_CMD}
+            mvn "${MAVEN_CMD_ARR[@]}"
           fi
 
       - name: Upload JaCoCo Report
@@ -128,7 +134,7 @@ jobs:
         if: inputs.generate_sbom
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: sbom-cyclonedx
+          name: ${{ inputs.sbom_artifact_name }}
           path: ${{ inputs.working_directory }}/sbom.cdx.json
           retention-days: 7
 

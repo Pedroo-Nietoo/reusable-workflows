@@ -24,9 +24,6 @@ on:
 
 permissions:
   contents: read
-  packages: write
-  id-token: write
-  attestations: write
 
 jobs:
   verify:
@@ -55,6 +52,11 @@ jobs:
 
   publish_ghcr:
     needs: [verify, sonar]
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
     if: |
       always() &&
       needs.verify.result == 'success' &&

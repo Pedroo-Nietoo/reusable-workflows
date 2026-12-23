@@ -113,7 +113,8 @@ jobs:
             chmod +x ./mvnw
             MVN_BIN="./mvnw"
           fi
-          ${MVN_BIN} clean package ${TEST_FLAG} ${MAVEN_ARGS}
+          read -r -a MAVEN_ARGS_ARR <<< "${MAVEN_ARGS}"
+          "${MVN_BIN}" clean package ${TEST_FLAG:+"${TEST_FLAG}"} "${MAVEN_ARGS_ARR[@]}"
 
       - name: Upload Deployment Artifact (Java)
         if: inputs.language == 'java'

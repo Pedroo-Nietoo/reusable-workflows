@@ -36,9 +36,6 @@ on:
 
 permissions:
   contents: read
-  packages: write
-  id-token: write
-  attestations: write
 
 jobs:
   verify:
@@ -64,6 +61,11 @@ jobs:
 
   publish_ghcr:
     needs: [verify, sonar]
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
     if: github.event_name == 'push'
     uses: Pedroo-Nietoo/reusable-workflows/.github/workflows/reusable-cd-docker-ghcr.yml@main
     with:

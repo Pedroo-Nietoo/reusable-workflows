@@ -152,13 +152,16 @@ jobs:
             MVN_GOALS="test-compile sonar:sonar"
           fi
 
-          ${MVN_BIN} ${MVN_GOALS} \
-            ${MAVEN_ARGS} \
+          read -r -a MAVEN_ARGS_ARR <<< "${MAVEN_ARGS}"
+          read -r -a SONAR_ARGS_ARR <<< "${SONAR_ARGS}"
+
+          "${MVN_BIN}" ${MVN_GOALS} \
+            "${MAVEN_ARGS_ARR[@]}" \
             -Dsonar.projectKey="${PROJECT_KEY}" \
             -Dsonar.organization="${SONAR_ORG}" \
             -Dsonar.host.url="${SONAR_HOST_URL}" \
             -Dsonar.qualitygate.wait="${QUALITY_GATE_WAIT}" \
-            ${SONAR_ARGS}
+            "${SONAR_ARGS_ARR[@]}"
 
       - name: SonarCloud Summary (Success)
         if: success()
