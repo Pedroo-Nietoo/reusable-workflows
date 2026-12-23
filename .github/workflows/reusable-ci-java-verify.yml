@@ -84,6 +84,7 @@ jobs:
           java-version: ${{ inputs.java_version }}
           distribution: "temurin"
           cache: "maven"
+          cache-dependency-path: ${{ inputs.working_directory }}/pom.xml
 
       - name: Run Maven Verify
         env:
@@ -106,7 +107,7 @@ jobs:
 
       - name: Trivy Filesystem Scan
         if: inputs.run_trivy_fs
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@b6643a29fecd7f34b3597bc6acb0a98b03d33ff8 # v0.28.0
         with:
           scan-type: "fs"
           scan-ref: ${{ inputs.working_directory }}
@@ -116,7 +117,7 @@ jobs:
 
       - name: Generate CycloneDX SBOM
         if: inputs.generate_sbom
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@b6643a29fecd7f34b3597bc6acb0a98b03d33ff8 # v0.28.0
         with:
           scan-type: "fs"
           scan-ref: ${{ inputs.working_directory }}
@@ -141,7 +142,7 @@ jobs:
 
       - name: Trivy Docker Image Scan
         if: inputs.validate_docker_build && inputs.run_trivy_image
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@b6643a29fecd7f34b3597bc6acb0a98b03d33ff8 # v0.28.0
         with:
           scan-type: "image"
           image-ref: "${{ inputs.image_name }}:verify"

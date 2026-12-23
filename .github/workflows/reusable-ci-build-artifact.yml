@@ -96,6 +96,7 @@ jobs:
           java-version: ${{ inputs.java_version }}
           distribution: "temurin"
           cache: "maven"
+          cache-dependency-path: ${{ inputs.working_directory }}/pom.xml
 
       - name: Build Application Package (Java / Maven)
         if: inputs.language == 'java'
