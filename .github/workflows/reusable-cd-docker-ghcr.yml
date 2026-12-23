@@ -1,0 +1,84 @@
+name: Reusable CD - Docker GHCR
+
+on:
+  workflow_call:
+    inputs:
+      image_name:
+        description: "Full image name (defaults to ghcr.io/<owner>/<repo>)"
+        required: false
+        type: string
+        default: ""
+      context:
+        description: "Docker build context"
+        required: false
+        type: string
+        default: "."
+      dockerfile:
+        description: "Path to Dockerfile"
+        required: false
+        type: string
+        default: "Dockerfile"
+      provenance:
+        description: "Generate SLSA provenance attestation"
+        required: false
+        type: boolean
+        default: true
+      sbom:
+        description: "Generate SBOM attestation"
+        required: false
+        type: boolean
+        default: true
+      publish_latest_on_main:
+        description: "Tag image as 'latest' when pushing to main"
+        required: false
+        type: boolean
+        default: true
+
+# Caller must grant: contents: read, packages: write, id-token: write, attestations: write
+permissions:
+  contents: read
+  packages: write
+  id-token: write
+  attestations: write
+
+jobs:
+  publish_ghcr:
+    name: Build & Push Docker Image to GHCR
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract Docker Metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ inputs.image_name != '' && inputs.image_name || format('ghcr.io/{0}', github.repository) }}
+          tags: |
+            type=sha,prefix=
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=latest,enable=${{ inputs.publish_latest_on_main && github.ref == 'refs/heads/main' }}
+
+      - name: Build and Push Docker Image
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ inputs.context }}
+          file: ${{ inputs.dockerfile }}
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          provenance: ${{ inputs.provenance }}
+          sbom: ${{ inputs.sbom }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
